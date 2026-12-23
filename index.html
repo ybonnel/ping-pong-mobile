@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1321">
+  <title>Club Pong — Ping-pong de poche</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="game.js" defer></script>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">↗</span>
+        <span>CLUB <strong>PONG</strong><small> PING-PONG DE POCHE</small></span>
+      </div>
+      <nav class="actions" aria-label="Commandes de la partie">
+        <button class="icon" id="menu-button" type="button" aria-label="Retour au menu" title="Retour au menu" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 21v-7h6v7"/></svg>
+        </button>
+        <button class="icon" id="pause-button" type="button" aria-label="Mettre en pause" title="Mettre en pause" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pause-glyph" d="M9 5v14m6-14v14"/><path class="resume-glyph" d="m9 5 11 7-11 7z"/></svg>
+        </button>
+        <button class="icon" id="sound-button" type="button" aria-label="Couper le son" title="Couper le son" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9z"/><path class="sound-waves" d="M16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/><path class="sound-cross" d="m16 10 5 5m0-5-5 5"/></svg>
+        </button>
+      </nav>
+    </header>
+
+    <section class="scoreboard" aria-label="Score" aria-live="polite">
+      <div class="score-side"><span class="score-name"><i></i> JOUEUR 1</span><strong id="score-one">0</strong></div>
+      <span class="score-separator" aria-hidden="true">:</span>
+      <div class="score-side score-side-two"><strong id="score-two">0</strong><span class="score-name"><i></i> <span id="opponent-name">IA</span></span></div>
+    </section>
+
+    <section class="arena" aria-label="Table de ping-pong">
+      <canvas id="court" aria-label="Terrain de jeu">Votre navigateur ne prend pas en charge le terrain de jeu.</canvas>
+      <div class="overlay" id="menu-overlay">
+        <section class="panel" aria-labelledby="menu-title">
+          <span class="eyebrow">LE CLUB EST OUVERT</span>
+          <h1 id="menu-title">À vos<br> <em>raquettes !</em></h1>
+          <p class="subtitle">11 points pour gagner, avec 2 points d’écart.</p>
+          <fieldset class="difficulty">
+            <legend>Difficulté de l’IA</legend>
+            <div class="choices">
+              <label><input type="radio" name="difficulty" value="easy"><span>Facile</span></label>
+              <label><input type="radio" name="difficulty" value="medium" checked><span>Moyen</span></label>
+              <label><input type="radio" name="difficulty" value="hard"><span>Difficile</span></label>
+            </div>
+          </fieldset>
+          <button class="button button-primary" id="solo-button" type="button"><span>1 Joueur <small>vs IA</small></span><span aria-hidden="true">→</span></button>
+          <button class="button" id="duo-button" type="button"><span>2 Joueurs <small>même écran</small></span><span aria-hidden="true">→</span></button>
+        </section>
+      </div>
+      <div class="overlay" id="pause-overlay" hidden>
+        <section class="panel state-panel" aria-labelledby="pause-title">
+          <span class="eyebrow">TEMPS MORT</span>
+          <h2 id="pause-title">En <em>pause</em></h2>
+          <button class="button button-primary" id="resume-button" type="button">Reprendre <span aria-hidden="true">→</span></button>
+          <button class="button" id="pause-menu-button" type="button">Menu</button>
+        </section>
+      </div>
+      <div class="overlay" id="end-overlay" hidden>
+        <section class="panel state-panel" aria-labelledby="winner">
+          <span class="eyebrow">FIN DU MATCH</span>
+          <h2 id="winner"></h2>
+          <p class="final-score" id="final-score"></p>
+          <button class="button button-primary" id="replay-button" type="button">Rejouer <span aria-hidden="true">→</span></button>
+          <button class="button" id="end-menu-button" type="button">Menu</button>
+        </section>
+      </div>
+    </section>
+
+    <footer class="help">
+      <span class="touch-help">Glisse le doigt pour déplacer ta raquette.</span>
+      <span class="mouse-help">Souris ou <kbd>←</kbd> <kbd>→</kbd> / <kbd>A</kbd> <kbd>D</kbd><span id="duo-help" hidden> · J2 : <kbd>J</kbd> <kbd>L</kbd></span></span>
+    </footer>
+  </main>
+</body>
+</html>
