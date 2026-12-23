@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0b1321">
   <title>Club Pong — Ping-pong de poche</title>
   <link rel="stylesheet" href="style.css">
+  <script src="scene.js" defer></script>
   <script src="game.js" defer></script>
 </head>
 <body>
@@ -13,7 +14,7 @@
     <header class="topbar">
       <div class="brand">
         <span class="brand-icon" aria-hidden="true">↗</span>
-        <span>CLUB <strong>PONG</strong><small> PING-PONG DE POCHE</small></span>
+        <span>CLUB <strong>PONG</strong><small> TENNIS DE TABLE 3D</small></span>
       </div>
       <nav class="actions" aria-label="Commandes de la partie">
         <button class="icon" id="menu-button" type="button" aria-label="Retour au menu" title="Retour au menu" disabled>
@@ -29,18 +30,22 @@
     </header>
 
     <section class="scoreboard" aria-label="Score" aria-live="polite">
-      <div class="score-side"><span class="score-name"><i></i> JOUEUR 1</span><strong id="score-one">0</strong></div>
-      <span class="score-separator" aria-hidden="true">:</span>
-      <div class="score-side score-side-two"><strong id="score-two">0</strong><span class="score-name"><i></i> <span id="opponent-name">IA</span></span></div>
+      <div class="score-side"><span class="score-name"><i></i> TOI</span><strong id="score-one">0</strong></div>
+      <span class="serve-status" id="serve-status">MANCHE UNIQUE</span>
+      <div class="score-side score-side-two"><strong id="score-two">0</strong><span class="score-name"><i></i> IA</span></div>
     </section>
 
     <section class="arena" aria-label="Table de ping-pong">
       <canvas id="court" aria-label="Terrain de jeu">Votre navigateur ne prend pas en charge le terrain de jeu.</canvas>
+      <div class="match-call" id="match-call" hidden>
+        <strong id="call-title" role="status"></strong>
+        <span id="call-detail"></span>
+      </div>
       <div class="overlay" id="menu-overlay">
         <section class="panel" aria-labelledby="menu-title">
-          <span class="eyebrow">LE CLUB EST OUVERT</span>
-          <h1 id="menu-title">À vos<br> <em>raquettes !</em></h1>
-          <p class="subtitle">11 points pour gagner, avec 2 points d’écart.</p>
+          <span class="eyebrow">TENNIS DE TABLE · 3D</span>
+          <h1 id="menu-title">À la <em>table.</em></h1>
+          <p class="subtitle">Une manche à 11 points, avec 2 points d’écart. Vise la balle et donne de l’effet en glissant.</p>
           <fieldset class="difficulty">
             <legend>Difficulté de l’IA</legend>
             <div class="choices">
@@ -49,8 +54,7 @@
               <label><input type="radio" name="difficulty" value="hard"><span>Difficile</span></label>
             </div>
           </fieldset>
-          <button class="button button-primary" id="solo-button" type="button"><span>1 Joueur <small>vs IA</small></span><span aria-hidden="true">→</span></button>
-          <button class="button" id="duo-button" type="button"><span>2 Joueurs <small>même écran</small></span><span aria-hidden="true">→</span></button>
+          <button class="button button-primary" id="solo-button" type="button"><span>Jouer <small>contre l’IA</small></span><span aria-hidden="true">→</span></button>
         </section>
       </div>
       <div class="overlay" id="pause-overlay" hidden>
@@ -73,8 +77,8 @@
     </section>
 
     <footer class="help">
-      <span class="touch-help">Glisse le doigt pour déplacer ta raquette.</span>
-      <span class="mouse-help">Souris ou <kbd>←</kbd> <kbd>→</kbd> / <kbd>A</kbd> <kbd>D</kbd><span id="duo-help" hidden> · J2 : <kbd>J</kbd> <kbd>L</kbd></span></span>
+      <span class="touch-help">Suis la balle, puis glisse pour frapper.</span>
+      <span class="mouse-help">Déplace la souris, puis clique et glisse pour frapper.</span>
     </footer>
   </main>
 </body>
