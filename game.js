@@ -7,6 +7,7 @@ const pauseButton = byId("pause-button");
 const menuButton = byId("menu-button");
 const soundButton = byId("sound-button");
 const matchCall = byId("match-call");
+const spinBadge = byId("spin-badge");
 const overlays = {
   menu: byId("menu-overlay"),
   paused: byId("pause-overlay"),
@@ -16,13 +17,17 @@ const { halfWidth, halfLength, net } = TABLE;
 const STEP = 1 / 180;
 const GRAVITY = 9.81;
 const DRAG = .27;
+const SPIN_DECAY = .52;
+const MAGNUS_TOP = .67;
+const MAGNUS_SIDE = .76;
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const interpolate = (a, b, t) => a + (b - a) * t;
 const difficulties = {
-  easy: { reaction: .23, speed: 1.75, aim: .18, error: .27, power: .28, reach: .24 },
-  medium: { reaction: .13, speed: 2.65, aim: .33, error: .16, power: .52, reach: .24 },
-  hard: { reaction: .07, speed: 3.55, aim: .5, error: .08, power: .68, reach: .25 },
+  easy: { reaction: .23, speed: 1.75, aim: .18, error: .27, power: .28, reach: .24, spin: .53 },
+  medium: { reaction: .13, speed: 2.65, aim: .33, error: .16, power: .52, reach: .24, spin: 1 },
+  hard: { reaction: .07, speed: 3.55, aim: .5, error: .08, power: .68, reach: .25, spin: 1.31 },
 };
+const aiSpinPatterns = [[1.48, 0], [-1.51, 0], [0, -1.59], [1.27, 1.52], [-1.37, -1.15], [0, 1.64]];
 const makeRacket = (x, z) => ({ x, y: .25, z, tilt: 0, swing: 0 });
 const player = makeRacket(.27, -1.52);
 const opponent = makeRacket(0, 1.52);
@@ -41,6 +46,8 @@ let trailTime = 0;
 let pointer = null;
 let aim = null;
 let stroke = null;
+let aiSpinTurn = 0;
+let spinTime = 0;
 let reaction = 0;
 let aiTarget = { x: 0, y: .26 };
 let audio;
@@ -85,9 +92,26 @@ function sound(name) {
 }
 
 function call(title = "", detail = "") {
+  if (title) {
+    spinTime = 0;
+    spinBadge.hidden = true;
+  }
   byId("call-title").textContent = title;
   byId("call-detail").textContent = detail;
   matchCall.hidden = state !== "playing" || !title;
+}
+
+function announceSpin(hitter) {
+  const { top, side } = ball;
+  const kind = spinKind(top, side);
+  spinTime = kind ? 1.25 : 0;
+  spinBadge.hidden = !kind;
+  if (!kind) return;
+  const vertical = kind === "lift" ? (top >= 1.95 ? "Gros lift" : "Lift") : kind === "chop" ? "Coupé" : "";
+  const lateral = Math.abs(side) >= SPIN_THRESHOLD ? `Effet ${side < 0 ? "←" : "→"}` : "";
+  spinBadge.dataset.spin = kind;
+  byId("spin-source").textContent = nameOf(hitter);
+  byId("spin-label").textContent = [vertical, lateral].filter(Boolean).join(" + ");
 }
 
 function clearPointer() {
@@ -110,6 +134,7 @@ function showState(next) {
   pauseButton.setAttribute("aria-label", label);
   pauseButton.title = label;
   matchCall.hidden = next !== "playing" || !byId("call-title").textContent;
+  spinBadge.hidden = next !== "playing" || spinTime <= 0;
   if (next !== "playing") clearPointer();
   draw();
 }
@@ -138,10 +163,11 @@ function resetCourt() {
   clearPointer();
   trail.length = rings.length = 0;
   ball = shot = null;
+  spinTime = 0;
 }
 
 function freshBall(x, y, z) {
-  return { x, y, z, vx: 0, vy: 0, vz: 0, top: 0, side: 0 };
+  return { x, y, z, vx: 0, vy: 0, vz: 0, top: 0, side: 0, spinAngle: 0 };
 }
 
 function prepareServe() {
@@ -152,7 +178,7 @@ function prepareServe() {
   ball = freshBall(x, .30, -directionOf(server) * 1.49);
   trail.length = 0;
   stroke = null;
-  call("Service !", server === "player" ? "Glisse vers l’avant pour servir" : "L’IA est au service");
+  call("Service !", server === "player" ? "Glisse dans la direction de l’effet souhaité" : "L’IA est au service");
 }
 
 function start() {
@@ -160,6 +186,7 @@ function start() {
   resetCourt();
   server = "player";
   clock = 0;
+  aiSpinTurn = 0;
   reaction = 0;
   aiTarget = { x: 0, y: .26 };
   showState("playing");
@@ -174,16 +201,16 @@ function menu() {
   updateScore();
 }
 
-function aimShot(targetX, targetZ, duration, top, side) {
-  // Integrate constant gravity and linear drag analytically, then approximate the spin force.
+function shotVelocity(targetX, targetZ, duration, top, side) {
   const travel = -Math.expm1(-DRAG * duration) / DRAG;
   const fall = (duration - travel) / DRAG;
+  const spinTravel = (travel + Math.expm1(-(DRAG + SPIN_DECAY) * duration) / (DRAG + SPIN_DECAY)) / SPIN_DECAY;
   const vz = (targetZ - ball.z) / travel;
-  ball.vx = (targetX - ball.x - side * Math.abs(vz) * .36 * fall * .66) / travel;
-  ball.vy = (BALL_RADIUS - ball.y + (GRAVITY + top * Math.abs(vz) * .30 * .83) * fall) / travel;
-  ball.vz = vz;
-  ball.top = top;
-  ball.side = side;
+  return {
+    vx: (targetX - ball.x - side * Math.abs(vz) * MAGNUS_SIDE * spinTravel * .91) / travel,
+    vy: (BALL_RADIUS - ball.y + GRAVITY * fall + top * Math.abs(vz) * MAGNUS_TOP * spinTravel) / travel,
+    vz, top, side,
+  };
 }
 
 function beginShot(hitter, serve) {
@@ -196,33 +223,101 @@ function beginShot(hitter, serve) {
   racket.swing = 1;
   sound("hit");
   call();
+  announceSpin(hitter);
 }
 
-function launchServe(lateral = 0) {
+function tableBounce(moving) {
+  moving.vy *= -clamp(.86 + moving.top * .085, .64, .98);
+  moving.vz *= clamp(.88 + moving.top * .128, .59, 1.12);
+  moving.vx = moving.vx * .94 + moving.side * .26;
+  moving.top *= .82;
+  moving.side *= .78;
+}
+
+function serveLanding(velocity, direction) {
+  const candidate = { ...ball, ...velocity };
+  let crossed = false;
+  let bounced = false;
+  for (let i = 0; i < 230; i += 1) {
+    const contact = advanceBall(candidate, STEP, crossed);
+    if (contact === "net") {
+      if (!bounced || candidate.y < net + BALL_RADIUS + .01) return null;
+      crossed = true;
+    } else if (contact === "table") {
+      if (Math.abs(candidate.x) > halfWidth - .05 || Math.abs(candidate.z) > halfLength - .06) return null;
+      if (crossed) return candidate;
+      if (bounced || candidate.z * direction > -.07) return null;
+      bounced = true;
+      tableBounce(candidate);
+    }
+  }
+  return null;
+}
+
+function serveVelocity(top, side, direction) {
+  const firstX = clamp(ball.x * .48 - side * .12, -.38, .38);
+  const chopped = top < -SPIN_THRESHOLD;
+  const durations = chopped ? [.41, .45, .49, .53, .57, .61, .65, .68] : [.29, .32, .35, .38, .41, .44];
+  const depths = chopped ? [.52, .43, .35, .28, .22, .17, .13, .09] : [.66, .55, .44, .33, .22];
+  const targetDepth = .79 - Math.max(0, -top) * .18;
+  let best = null;
+  let bestError = Infinity;
+  for (const duration of durations) {
+    for (const depth of depths) {
+      const velocity = shotVelocity(firstX, -direction * depth, duration, top, side);
+      const landing = serveLanding(velocity, direction);
+      if (!landing) continue;
+      const error = Math.abs(landing.z * direction - targetDepth) + Math.abs(landing.x - side * .18) * .35 + Math.abs(duration - .35) * .5;
+      if (error < bestError) {
+        bestError = error;
+        best = velocity;
+      }
+    }
+  }
+  return best;
+}
+
+function launchServe(transform = {}) {
+  const { top = 0, side = 0 } = transform;
   const direction = directionOf(server);
-  const firstX = clamp(ball.x + lateral * .23, -.48, .48);
-  aimShot(firstX, -direction * .47, .33, .18, lateral * .5);
+  const velocity = serveVelocity(top, side, direction) || serveVelocity(top * .68, side * .68, direction)
+    || shotVelocity(0, -direction * .44, .35, 0, 0);
+  Object.assign(ball, velocity);
   beginShot(server, true);
   stroke = null;
-  if (pointer) pointer.origin = pointer.last;
+}
+
+function hitReturn(hitter, targetX, targetZ, duration, top, side) {
+  const incomingTop = ball.top;
+  const incomingSide = ball.side;
+  const velocity = shotVelocity(targetX, targetZ, duration, top, side);
+  velocity.vx += clamp(incomingSide * .12, -.24, .24);
+  velocity.vy += clamp(incomingTop * .13, -.26, .26);
+  velocity.vz += directionOf(hitter) * clamp(incomingTop * .14, -.28, .28);
+  Object.assign(ball, velocity);
+  beginShot(hitter, false);
 }
 
 function playerReturn() {
-  const { power, lateral, top } = stroke || { power: .07, lateral: 0, top: 0 };
+  const { power = .07, lateral = 0, top = 0, side = 0 } = stroke || {};
   const long = Math.max(0, power - .88);
-  const x = clamp(ball.x * .20, -.16, .16) + lateral * (.52 + Math.abs(lateral) * .19);
-  const z = .47 + Math.min(power, .88) * .88 + long * 1.52;
-  aimShot(x, z, .79 - Math.min(power, 1.3) * .15, top, lateral * 1.27);
-  beginShot("player", false);
+  const x = clamp(ball.x * .20, -.16, .16) + lateral * (.44 + Math.abs(lateral) * .16);
+  const z = .53 + Math.min(power, .88) * .82 + long * 1.45;
+  hitReturn("player", x, z, .78 - Math.min(power, 1.3) * .13 + Math.max(0, -top) * .016, top, side);
   player.tilt = lateral;
   stroke = null;
+}
+
+function nextAISpin() {
+  const [top, side] = aiSpinPatterns[aiSpinTurn++ % aiSpinPatterns.length];
+  return { top: top * difficulty.spin, side: side * difficulty.spin };
 }
 
 function aiReturn() {
   const targetX = clamp((Math.random() * 2 - 1) * difficulty.aim + ball.x * .22, -.65, .65);
   const reach = difficulty.power;
-  aimShot(targetX, -(.72 + reach * .58), .78 - reach * .16, reach * 1.27, targetX * .65);
-  beginShot("ai", false);
+  const { top, side } = nextAISpin();
+  hitReturn("ai", targetX, -(.72 + reach * .52), .79 - reach * .13, top, side);
 }
 
 function awardPoint(winner, reason) {
@@ -268,11 +363,7 @@ function surfaceContact() {
     call("Balle à remettre", "Le service a touché le filet");
     return;
   }
-  ball.vy *= -.88;
-  ball.vz *= clamp(.89 + ball.top * .055, .77, 1.03);
-  ball.vx = ball.vx * .94 + ball.side * .075;
-  ball.top *= .82;
-  ball.side *= .8;
+  tableBounce(ball);
 }
 
 function netContact() {
@@ -289,29 +380,42 @@ function netContact() {
   ball.vy = Math.max(.20, ball.vy * .58 + .18);
 }
 
-function stepBall(dt) {
-  const last = { x: ball.x, y: ball.y, z: ball.z };
-  const longitudinal = Math.abs(ball.vz);
-  ball.vx += (-DRAG * ball.vx + ball.side * longitudinal * .36) * dt;
-  ball.vy += (-GRAVITY - DRAG * ball.vy - ball.top * longitudinal * .30) * dt;
-  ball.vz -= DRAG * ball.vz * dt;
-  ball.top *= 1 - .45 * dt;
-  ball.side *= 1 - .45 * dt;
-  ball.x += ball.vx * dt;
-  ball.y += ball.vy * dt;
-  ball.z += ball.vz * dt;
-  const tableAt = last.y >= BALL_RADIUS && ball.y < BALL_RADIUS ? (BALL_RADIUS - last.y) / (ball.y - last.y) : Infinity;
-  const netAt = !shot.crossed && sideOf(last.z) !== sideOf(ball.z) ? -last.z / (ball.z - last.z) : Infinity;
+function advanceBall(moving, dt, crossed) {
+  const { x, y, z } = moving;
+  const longitudinal = Math.abs(moving.vz);
+  moving.vx += (-DRAG * moving.vx + moving.side * longitudinal * MAGNUS_SIDE) * dt;
+  moving.vy += (-GRAVITY - DRAG * moving.vy - moving.top * longitudinal * MAGNUS_TOP) * dt;
+  moving.vz -= DRAG * moving.vz * dt;
+  moving.spinAngle += (moving.top * 7 + moving.side * 3) * dt;
+  moving.top *= 1 - SPIN_DECAY * dt;
+  moving.side *= 1 - SPIN_DECAY * dt;
+  moving.x += moving.vx * dt;
+  moving.y += moving.vy * dt;
+  moving.z += moving.vz * dt;
+  const tableAt = y >= BALL_RADIUS && moving.y < BALL_RADIUS ? (BALL_RADIUS - y) / (moving.y - y) : Infinity;
+  const netAt = !crossed && sideOf(z) !== sideOf(moving.z) ? -z / (moving.z - z) : Infinity;
   if (netAt < tableAt) {
-    ball.x = interpolate(last.x, ball.x, netAt);
-    ball.y = interpolate(last.y, ball.y, netAt);
-    ball.z = 0;
+    moving.x = interpolate(x, moving.x, netAt);
+    moving.y = interpolate(y, moving.y, netAt);
+    moving.z = 0;
+    return "net";
+  }
+  if (tableAt < Infinity) {
+    moving.x = interpolate(x, moving.x, tableAt);
+    moving.z = interpolate(z, moving.z, tableAt);
+    moving.y = BALL_RADIUS;
+    return "table";
+  }
+  return null;
+}
+
+function stepBall(dt) {
+  const last = { x: ball.x, y: ball.y, z: ball.z, top: ball.top, side: ball.side };
+  const contact = advanceBall(ball, dt, shot.crossed);
+  if (contact === "net") {
     shot.crossed = true;
     netContact();
-  } else if (tableAt < Infinity) {
-    ball.x = interpolate(last.x, ball.x, tableAt);
-    ball.z = interpolate(last.z, ball.z, tableAt);
-    ball.y = BALL_RADIUS;
+  } else if (contact === "table") {
     surfaceContact();
   }
   if (phase !== "rally") return;
@@ -333,7 +437,7 @@ canvas.addEventListener("pointerdown", (event) => {
   if (state !== "playing" || event.button !== 0 || pointer) return;
   aim = pointFrom(event);
   pointer = { id: event.pointerId, origin: aim, last: aim, sample: aim };
-  stroke = { power: .07, top: 0, lateral: 0, anchor: aim, time: clock };
+  stroke = { anchor: aim, time: clock, committed: false };
   canvas.setPointerCapture(event.pointerId);
 });
 
@@ -351,15 +455,17 @@ function movePointer(event, point) {
   const speed = (sample.y - point.y) / (point.scale * elapsed);
   const sideSpeed = (point.x - sample.x) / (point.scale * elapsed);
   if (point.t - sample.t > 85) pointer.sample = point;
-  if (phase === "serve" && server === "player" && up > .09 && up > Math.abs(lateral) * .55) {
-    launchServe(clamp(lateral * 5.5, -1, 1));
-    return;
-  }
-  if (phase !== "rally") return;
-  const forward = Math.max(0, speed);
-  const power = clamp(.08 + Math.max(0, up) * 2.4 + forward * .095, .05, 1.42);
-  const spin = clamp(lateral * 2.2 + sideSpeed * .14, -1.4, 1.4);
-  stroke = { power, top: clamp(Math.max(0, up) * 4 + forward * .24, 0, 2.7), lateral: spin, anchor: sample, time: clock };
+  const axisSpin = (distance, velocity, limit) => Math.abs(distance) < .012 ? 0
+    : clamp(distance * 8 + clamp(velocity, -6, 6) * .26, -limit, limit);
+  const vertical = phase === "serve" ? up : (sample.y - point.y) / point.scale;
+  const horizontal = phase === "serve" ? lateral : (point.x - sample.x) / point.scale;
+  const power = clamp(.08 + Math.max(0, vertical) * 2.5 + Math.max(0, Math.min(6, speed)) * .07, .05, 1.42);
+  stroke = {
+    power, lateral: clamp(horizontal * 3.1 + sideSpeed * .075, -1.4, 1.4),
+    top: axisSpin(vertical, speed, 2.55), side: axisSpin(horizontal, sideSpeed, 2.35),
+    anchor: sample, time: clock,
+    committed: Math.hypot(vertical, horizontal) >= .036,
+  };
 }
 
 canvas.addEventListener("pointermove", (event) => {
@@ -369,7 +475,10 @@ canvas.addEventListener("pointerup", (event) => {
   if (pointer?.id !== event.pointerId) return;
   const end = pointFrom(event);
   if (Math.hypot(end.x - pointer.last.x, end.y - pointer.last.y) > 2) movePointer(event, end);
+  const distance = Math.hypot(end.x - pointer.origin.x, end.y - pointer.origin.y) / end.scale;
   pointer = null;
+  if (phase === "serve" && server === "player" && distance >= .055) launchServe(stroke || {});
+  else if (stroke) stroke.committed = true;
 });
 for (const type of ["pointercancel", "lostpointercapture"]) {
   canvas.addEventListener(type, (event) => { if (pointer?.id === event.pointerId) clearPointer(); });
@@ -377,8 +486,9 @@ for (const type of ["pointercancel", "lostpointercapture"]) {
 
 function movePlayer(dt) {
   const incoming = phase === "rally" && shot.hitter === "ai" && received() && ball.vz < 0;
-  const hittable = incoming && ball.z <= -.76 && ball.z >= -1.94;
-  const z = hittable ? clamp(ball.z, -1.88, -.84) : -1.52;
+  const hittingDepth = ball?.top < -.7 ? .43 : .76;
+  const hittable = incoming && ball.z <= -hittingDepth && ball.z >= -1.94;
+  const z = hittable ? clamp(ball.z, -1.88, -hittingDepth) : -1.52;
   player.z = interpolate(player.z, z, Math.min(1, dt * 27));
   const target = aim ? scene.unproject(aim.x, aim.y, z) : { x: .27, y: .25 };
   const x = clamp(target.x, -1.08, 1.08);
@@ -389,6 +499,7 @@ function movePlayer(dt) {
   if (!hittable || (!pointer && (!stroke || clock - stroke.time > .22))) return;
   const close = (px, py) => ((px - ball.x) / .23) ** 2 + ((py - ball.y) / .235) ** 2 < 1;
   const recent = stroke && clock - stroke.time < .22 ? stroke : null;
+  if (pointer && recent && !recent.committed && clock - recent.time < .085) return;
   const anchor = recent && scene.unproject(recent.anchor.x, recent.anchor.y, z);
   if (close(player.x, player.y) || (anchor && close(anchor.x, anchor.y))) {
     if (!recent) stroke = null;
@@ -411,7 +522,7 @@ function moveOpponent(dt) {
   const distance = difficulty.speed * dt;
   opponent.x += clamp(aiTarget.x - opponent.x, -distance, distance);
   opponent.y += clamp(aiTarget.y - opponent.y, -distance * .85, distance * .85);
-  const hittable = incoming && received() && ball.z >= 1.05 && ball.z <= 1.91;
+  const hittable = incoming && received() && ball.z >= (ball.top < -.7 ? .43 : 1.05) && ball.z <= 1.91;
   opponent.z = interpolate(opponent.z, hittable ? ball.z : 1.52, dt * 20);
   opponent.tilt = interpolate(opponent.tilt, (aiTarget.x - opponent.x) * 2, dt * 9);
   if (hittable && Math.abs(ball.x - opponent.x) <= difficulty.reach && Math.abs(ball.y - opponent.y) < .22) {
@@ -422,6 +533,7 @@ function moveOpponent(dt) {
 
 function update(dt) {
   clock += dt;
+  if (spinTime > 0 && (spinTime -= dt) <= 0) spinBadge.hidden = true;
   player.swing = Math.max(0, player.swing - dt * 3.6);
   opponent.swing = Math.max(0, opponent.swing - dt * 3.6);
   for (let i = rings.length - 1; i >= 0; i -= 1) {
@@ -432,7 +544,7 @@ function update(dt) {
     if ((phaseTime -= dt) <= 0) prepareServe();
   } else if (phase === "serve") {
     if (server === "player") ball.x = clamp(player.x, -.43, .43);
-    else if ((phaseTime -= dt) <= 0) launchServe(Math.random() * .86 - .43);
+    else if ((phaseTime -= dt) <= 0) launchServe(nextAISpin());
   } else {
     stepBall(dt);
   }

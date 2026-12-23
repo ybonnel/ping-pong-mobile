@@ -2,6 +2,16 @@
 
 const TABLE = { halfWidth: 1.525 / 2, halfLength: 2.74 / 2, net: .1525 };
 const BALL_RADIUS = .02;
+const SPIN_THRESHOLD = .53;
+
+function spinKind(top, side) {
+  if (top >= SPIN_THRESHOLD) return "lift";
+  if (top <= -SPIN_THRESHOLD) return "chop";
+  if (Math.abs(side) >= SPIN_THRESHOLD) return "side";
+  return "";
+}
+
+const spinTints = { lift: "255, 155, 86", chop: "117, 224, 255", side: "200, 155, 255" };
 
 function createScene(canvas) {
   const ctx = canvas.getContext("2d");
@@ -176,13 +186,22 @@ function createScene(canvas) {
   function drawBall(ball, strength) {
     const point = project(ball.x, ball.y, ball.z);
     const radius = BALL_RADIUS * point.scale;
+    const tint = spinTints[spinKind(ball.top, ball.side)];
     if (strength < 1) {
-      disc(point, radius * strength, `rgba(255, 231, 175, ${strength * .27})`);
+      disc(point, radius * strength, `rgba(${tint || "255, 231, 175"}, ${strength * (tint ? .59 : .27)})`);
       return;
     }
     disc(point, radius * 1.16, "#523f27a0");
     disc(point, radius, "#ffce7c");
     disc({ x: point.x - radius * .21, y: point.y - radius * .25 }, radius * .49, "#fff6d7");
+    if (tint) {
+      ctx.beginPath();
+      const slope = Math.sign(ball.side) * Math.min(.9, Math.abs(ball.side) * .48);
+      ctx.ellipse(point.x, point.y, radius * .90, radius * (.24 + .58 * Math.abs(Math.cos(ball.spinAngle))), slope, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgb(${tint})`;
+      ctx.lineWidth = Math.max(1.1, radius * .25);
+      ctx.stroke();
+    }
   }
 
   function racket(paddle, isPlayer) {
