@@ -12,6 +12,7 @@ function spinKind(top, side) {
 }
 
 const spinTints = { lift: "255, 155, 86", chop: "117, 224, 255", side: "200, 155, 255" };
+const spinTint = (kind, side) => kind === "side" && side > 0 ? "255, 208, 108" : spinTints[kind];
 
 function createScene(canvas) {
   const ctx = canvas.getContext("2d");
@@ -186,7 +187,7 @@ function createScene(canvas) {
   function drawBall(ball, strength) {
     const point = project(ball.x, ball.y, ball.z);
     const radius = BALL_RADIUS * point.scale;
-    const tint = spinTints[spinKind(ball.top, ball.side)];
+    const tint = spinTint(spinKind(ball.top, ball.side), ball.side);
     if (strength < 1) {
       disc(point, radius * strength, `rgba(${tint || "255, 231, 175"}, ${strength * (tint ? .59 : .27)})`);
       return;
@@ -235,7 +236,46 @@ function createScene(canvas) {
     polygon(ctx, ellipse(.087, -.011), face);
   }
 
-  function draw(player, opponent, ball, trail, rings) {
+  function spinArrow(point, radius, start, end, tint) {
+    const direction = Math.sign(end - start);
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, radius, start, end, direction < 0);
+    ctx.lineCap = "round";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#111c29";
+    ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = `rgb(${tint})`;
+    ctx.stroke();
+    const x = point.x + Math.cos(end) * radius;
+    const y = point.y + Math.sin(end) * radius;
+    const tx = -Math.sin(end) * direction;
+    const ty = Math.cos(end) * direction;
+    ctx.beginPath();
+    ctx.moveTo(x + tx * 4, y + ty * 4);
+    ctx.lineTo(x - tx * 3 + ty * 3, y - ty * 3 - tx * 3);
+    ctx.lineTo(x - tx * 3 - ty * 3, y - ty * 3 + tx * 3);
+    ctx.closePath();
+    ctx.fillStyle = `rgb(${tint})`;
+    ctx.fill();
+  }
+
+  function spinCue(paddle, { top, side }) {
+    const point = project(paddle.x, paddle.y, paddle.z);
+    const radius = .116 * point.scale + 3;
+    ctx.save();
+    if (Math.abs(top) >= SPIN_THRESHOLD) {
+      const sign = Math.sign(top);
+      spinArrow(point, radius, sign * .78, sign * -.63, spinTint(spinKind(top, 0), 0));
+    }
+    if (Math.abs(side) >= SPIN_THRESHOLD) {
+      const sign = Math.sign(side);
+      spinArrow(point, radius, -Math.PI / 2 - sign * .67, -Math.PI / 2 + sign * .67, spinTint("side", side));
+    }
+    ctx.restore();
+  }
+
+  function draw(player, opponent, ball, trail, rings, armedSpin) {
     if (!width || !height) return;
     ctx.drawImage(backdrop, 0, 0, width, height);
     for (const near of [false, true]) {
@@ -247,7 +287,10 @@ function createScene(canvas) {
         if ((point.z < 0) === near) drawBall(point, (index + 1) / (trail.length + 1));
       });
       if (ball && (ball.z < 0) === near && !ball.hidden) drawBall(ball, 1);
-      if (near) racket(player, true);
+      if (near) {
+        racket(player, true);
+        if (armedSpin) spinCue(player, armedSpin);
+      }
     }
   }
 

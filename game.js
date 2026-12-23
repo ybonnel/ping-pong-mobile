@@ -8,6 +8,9 @@ const menuButton = byId("menu-button");
 const soundButton = byId("sound-button");
 const matchCall = byId("match-call");
 const spinBadge = byId("spin-badge");
+const spinBar = byId("spin-bar");
+const spinButtons = [...spinBar.querySelectorAll("button")];
+const spinHint = byId("spin-hint").textContent;
 const overlays = {
   menu: byId("menu-overlay"),
   paused: byId("pause-overlay"),
@@ -20,6 +23,8 @@ const DRAG = .27;
 const SPIN_DECAY = .52;
 const MAGNUS_TOP = .67;
 const MAGNUS_SIDE = .76;
+const SWIPE_WINDOW = 120;
+const SWIPE_GRACE = .18;
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const interpolate = (a, b, t) => a + (b - a) * t;
 const difficulties = {
@@ -28,6 +33,8 @@ const difficulties = {
   hard: { reaction: .07, speed: 3.55, aim: .5, error: .08, power: .68, reach: .25, spin: 1.31 },
 };
 const aiSpinPatterns = [[1.48, 0], [-1.51, 0], [0, -1.59], [1.27, 1.52], [-1.37, -1.15], [0, 1.64]];
+const spinPresets = { lift: { top: 2.02, side: 0 }, chop: { top: -2.02, side: 0 },
+  left: { top: 0, side: -1.90 }, right: { top: 0, side: 1.90 } };
 const makeRacket = (x, z) => ({ x, y: .25, z, tilt: 0, swing: 0 });
 const player = makeRacket(.27, -1.52);
 const opponent = makeRacket(0, 1.52);
@@ -46,6 +53,8 @@ let trailTime = 0;
 let pointer = null;
 let aim = null;
 let stroke = null;
+let spinPreset = "auto";
+let serveHintUntil = 0;
 let aiSpinTurn = 0;
 let spinTime = 0;
 let reaction = 0;
@@ -110,6 +119,7 @@ function announceSpin(hitter) {
   const vertical = kind === "lift" ? (top >= 1.95 ? "Gros lift" : "Lift") : kind === "chop" ? "Coupé" : "";
   const lateral = Math.abs(side) >= SPIN_THRESHOLD ? `Effet ${side < 0 ? "←" : "→"}` : "";
   spinBadge.dataset.spin = kind;
+  spinBadge.dataset.direction = side > 0 ? "right" : "left";
   byId("spin-source").textContent = nameOf(hitter);
   byId("spin-label").textContent = [vertical, lateral].filter(Boolean).join(" + ");
 }
@@ -121,7 +131,8 @@ function clearPointer() {
 }
 
 function draw() {
-  scene.draw(player, opponent, ball, trail, rings);
+  const gesture = phase === "serve" && server === "player" && pointer ? stroke : recentStroke();
+  scene.draw(player, opponent, ball, trail, rings, state === "playing" ? playerSpin(gesture || undefined) : null);
 }
 
 function showState(next) {
@@ -164,13 +175,14 @@ function resetCourt() {
   trail.length = rings.length = 0;
   ball = shot = null;
   spinTime = 0;
+  serveHintUntil = 0;
 }
 
 function freshBall(x, y, z) {
   return { x, y, z, vx: 0, vy: 0, vz: 0, top: 0, side: 0, spinAngle: 0 };
 }
 
-function prepareServe() {
+function prepareServe(showHint = false) {
   phase = "serve";
   phaseTime = server === "ai" ? 1.25 : 0;
   const racket = server === "player" ? player : opponent;
@@ -178,7 +190,8 @@ function prepareServe() {
   ball = freshBall(x, .30, -directionOf(server) * 1.49);
   trail.length = 0;
   stroke = null;
-  call("Service !", server === "player" ? "Glisse dans la direction de l’effet souhaité" : "L’IA est au service");
+  serveHintUntil = showHint ? clock + 4.5 : 0;
+  call("Service !", showHint ? spinHint : server === "player" ? "Glisse puis relâche pour servir" : "L’IA est au service");
 }
 
 function start() {
@@ -191,7 +204,7 @@ function start() {
   aiTarget = { x: 0, y: .26 };
   showState("playing");
   updateScore();
-  prepareServe();
+  prepareServe(true);
 }
 
 function menu() {
@@ -298,8 +311,18 @@ function hitReturn(hitter, targetX, targetZ, duration, top, side) {
   beginShot(hitter, false);
 }
 
+function playerSpin({ top = 0, side = 0 } = {}) {
+  const preset = spinPresets[spinPreset];
+  if (!preset) return { top, side };
+  return {
+    top: clamp(preset.top + top * (preset.top ? .22 : .62), -2.55, 2.55),
+    side: clamp(preset.side + side * (preset.side ? .22 : .62), -2.35, 2.35),
+  };
+}
+
 function playerReturn() {
-  const { power = .07, lateral = 0, top = 0, side = 0 } = stroke || {};
+  const { power = .07, lateral = 0 } = stroke || {};
+  const { top, side } = playerSpin(stroke || undefined);
   const long = Math.max(0, power - .88);
   const x = clamp(ball.x * .20, -.16, .16) + lateral * (.44 + Math.abs(lateral) * .16);
   const z = .53 + Math.min(power, .88) * .82 + long * 1.45;
@@ -433,10 +456,14 @@ function pointFrom(event) {
     scale: Math.min(bounds.width, bounds.height * 1.1), t: event.timeStamp };
 }
 
+function recentStroke() {
+  return stroke && clock - stroke.time <= SWIPE_GRACE ? stroke : null;
+}
+
 canvas.addEventListener("pointerdown", (event) => {
   if (state !== "playing" || event.button !== 0 || pointer) return;
   aim = pointFrom(event);
-  pointer = { id: event.pointerId, origin: aim, last: aim, sample: aim };
+  pointer = { id: event.pointerId, origin: aim, samples: [{ ...aim, vx: 0, vy: 0 }] };
   stroke = { anchor: aim, time: clock, committed: false };
   canvas.setPointerCapture(event.pointerId);
 });
@@ -447,24 +474,34 @@ function movePointer(event, point) {
     return;
   }
   aim = point;
-  pointer.last = point;
-  const { origin, sample } = pointer;
-  const up = (origin.y - point.y) / point.scale;
-  const lateral = (point.x - origin.x) / point.scale;
-  const elapsed = clamp((point.t - sample.t) / 1000, .032, .16);
-  const speed = (sample.y - point.y) / (point.scale * elapsed);
-  const sideSpeed = (point.x - sample.x) / (point.scale * elapsed);
-  if (point.t - sample.t > 85) pointer.sample = point;
-  const axisSpin = (distance, velocity, limit) => Math.abs(distance) < .012 ? 0
-    : clamp(distance * 8 + clamp(velocity, -6, 6) * .26, -limit, limit);
-  const vertical = phase === "serve" ? up : (sample.y - point.y) / point.scale;
-  const horizontal = phase === "serve" ? lateral : (point.x - sample.x) / point.scale;
+  const { origin, samples } = pointer;
+  const previous = samples.at(-1);
+  const elapsed = Math.max(.016, (point.t - previous.t) / 1000);
+  const dx = (point.x - previous.x) / point.scale;
+  const dy = (previous.y - point.y) / point.scale;
+  const cutoff = point.t - SWIPE_WINDOW;
+  while (samples.length > 1 && samples[1].t <= cutoff) samples.shift();
+  samples.push({ ...point, vx: Math.abs(dx) >= .003 ? dx / elapsed : 0, vy: Math.abs(dy) >= .003 ? dy / elapsed : 0 });
+  const sample = samples[0];
+  let speed = 0;
+  let sideSpeed = 0;
+  for (const entry of samples) {
+    if (entry.t < cutoff) continue;
+    if (Math.abs(entry.vy) > Math.abs(speed)) speed = entry.vy;
+    if (Math.abs(entry.vx) > Math.abs(sideSpeed)) sideSpeed = entry.vx;
+  }
+  const axisSpin = (distance, velocity, limit) => clamp(
+    (Math.abs(distance) >= .012 ? distance * 7.5 : 0) + clamp(velocity, -6, 6) * .32, -limit, limit,
+  );
+  const base = phase === "serve" ? origin : sample;
+  const vertical = (base.y - point.y) / point.scale;
+  const horizontal = (point.x - base.x) / point.scale;
   const power = clamp(.08 + Math.max(0, vertical) * 2.5 + Math.max(0, Math.min(6, speed)) * .07, .05, 1.42);
   stroke = {
     power, lateral: clamp(horizontal * 3.1 + sideSpeed * .075, -1.4, 1.4),
     top: axisSpin(vertical, speed, 2.55), side: axisSpin(horizontal, sideSpeed, 2.35),
     anchor: sample, time: clock,
-    committed: Math.hypot(vertical, horizontal) >= .036,
+    committed: Math.hypot(vertical, horizontal) >= .029 || Math.max(Math.abs(speed), Math.abs(sideSpeed)) >= 1.2,
   };
 }
 
@@ -474,10 +511,11 @@ canvas.addEventListener("pointermove", (event) => {
 canvas.addEventListener("pointerup", (event) => {
   if (pointer?.id !== event.pointerId) return;
   const end = pointFrom(event);
-  if (Math.hypot(end.x - pointer.last.x, end.y - pointer.last.y) > 2) movePointer(event, end);
+  const last = pointer.samples.at(-1);
+  if (Math.hypot(end.x - last.x, end.y - last.y) > 2) movePointer(event, end);
   const distance = Math.hypot(end.x - pointer.origin.x, end.y - pointer.origin.y) / end.scale;
   pointer = null;
-  if (phase === "serve" && server === "player" && distance >= .055) launchServe(stroke || {});
+  if (phase === "serve" && server === "player" && distance >= .055) launchServe(playerSpin(stroke || undefined));
   else if (stroke) stroke.committed = true;
 });
 for (const type of ["pointercancel", "lostpointercapture"]) {
@@ -496,9 +534,9 @@ function movePlayer(dt) {
   player.tilt = interpolate(player.tilt, clamp((x - player.x) * 2.4, -1.3, 1.3), dt * 13);
   player.x = interpolate(player.x, x, dt * 42);
   player.y = interpolate(player.y, y, dt * 42);
-  if (!hittable || (!pointer && (!stroke || clock - stroke.time > .22))) return;
+  const recent = recentStroke();
+  if (!hittable || (!pointer && !recent)) return;
   const close = (px, py) => ((px - ball.x) / .23) ** 2 + ((py - ball.y) / .235) ** 2 < 1;
-  const recent = stroke && clock - stroke.time < .22 ? stroke : null;
   if (pointer && recent && !recent.committed && clock - recent.time < .085) return;
   const anchor = recent && scene.unproject(recent.anchor.x, recent.anchor.y, z);
   if (close(player.x, player.y) || (anchor && close(anchor.x, anchor.y))) {
@@ -533,6 +571,10 @@ function moveOpponent(dt) {
 
 function update(dt) {
   clock += dt;
+  if (serveHintUntil > 0 && clock >= serveHintUntil) {
+    serveHintUntil = 0;
+    if (phase === "serve" && server === "player") call("Service !", "Glisse puis relâche pour servir");
+  }
   if (spinTime > 0 && (spinTime -= dt) <= 0) spinBadge.hidden = true;
   player.swing = Math.max(0, player.swing - dt * 3.6);
   opponent.swing = Math.max(0, opponent.swing - dt * 3.6);
@@ -558,6 +600,20 @@ byId("replay-button").addEventListener("click", start);
 for (const id of ["menu-button", "pause-menu-button", "end-menu-button"]) byId(id).addEventListener("click", menu);
 pauseButton.addEventListener("click", () => showState(state === "paused" ? "playing" : "paused"));
 byId("resume-button").addEventListener("click", () => showState("playing"));
+for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+  spinBar.addEventListener(type, (event) => {
+    event.stopPropagation();
+    if (type === "pointerup") unlockAudio();
+  });
+}
+spinButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const next = button.dataset.preset;
+    spinPreset = spinPreset === next ? "auto" : next;
+    spinButtons.forEach((preset) => preset.setAttribute("aria-pressed", String(preset.dataset.preset === spinPreset)));
+    draw();
+  });
+});
 soundButton.addEventListener("click", () => {
   muted = !muted;
   const label = muted ? "Activer le son" : "Couper le son";

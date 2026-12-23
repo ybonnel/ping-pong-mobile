@@ -48,7 +48,8 @@
         <section class="panel" aria-labelledby="menu-title">
           <span class="eyebrow">TENNIS DE TABLE · 3D</span>
           <h1 id="menu-title">À la <em>table.</em></h1>
-          <p class="subtitle">Une manche à 11 points, avec 2 points d’écart. Vise la balle et donne de l’effet en glissant.</p>
+          <p class="subtitle">Une manche à 11 points, avec 2 points d’écart.</p>
+          <p class="spin-hint" id="spin-hint">Effets : boutons en bas ou swipe à la frappe (↑ lift, ↓ coupé, ←/→ latéral).</p>
           <fieldset class="difficulty">
             <legend>Difficulté de l’IA</legend>
             <div class="choices">
@@ -79,10 +80,13 @@
       </div>
     </section>
 
-    <footer class="help">
-      <span class="touch-help">Glisse : ↑ lift · ↓ coupé · ← → effet latéral</span>
-      <span class="mouse-help">Clique et glisse : ↑ lift · ↓ coupé · ← → effet latéral</span>
-    </footer>
+    <div class="spin-bar" id="spin-bar" role="group" aria-label="Choix de l’effet">
+      <button type="button" data-preset="auto" aria-pressed="true">Auto</button>
+      <button type="button" data-preset="lift" aria-pressed="false">↑ Lift</button>
+      <button type="button" data-preset="chop" aria-pressed="false">↓ Coupé</button>
+      <button type="button" data-preset="left" aria-pressed="false" aria-label="Effet à gauche">← Effet</button>
+      <button type="button" data-preset="right" aria-pressed="false" aria-label="Effet à droite">→ Effet</button>
+    </div>
   </main>
 </body>
 </html>
